@@ -66,8 +66,10 @@ def test_cliente_erp_contra_a_api(ap, cliente_api, grupo_vendedores, novo_produt
     assert erp.entrar(email, senha)["email"] == email
     assert any(p["id"] == produto["id"] for p in erp.produtos())
 
-    erp.salvar_escolha(produto["id"], "olx", True)
-    assert sql("SELECT post_olx, post_facebook FROM produtos WHERE id=%s", (produto["id"],))[0] == {"post_olx": 1, "post_facebook": 0}
+    erp.salvar_escolhas([{"produto_id": produto["id"], "plataforma": "olx", "ligado": True}])
+    assert erp.escolhas()[str(produto["id"])] == {"olx": True}
+    # a escolha é só deste usuário: o cadastro do produto (padrão de todos) não muda
+    assert sql("SELECT post_olx, post_facebook FROM produtos WHERE id=%s", (produto["id"],))[0] == {"post_olx": 0, "post_facebook": 0}
 
     anuncio = erp.registrar_anuncio(produto["id"], "olx", "Produto AutoPost TesteAP", 150.0, None)
     assert erp.ativos_por_produto() == {str(produto["id"]): ["olx"]}
@@ -105,6 +107,16 @@ class ErpFalso:
 
     def marcar_removido(self, anuncio_id, observacao=None):
         self.removidos.append((anuncio_id, observacao))
+
+    # IA do ERP (desde a 1.2.3): o Executor entrega estes métodos às plataformas; aqui não respondem nada
+    def escolher_campos(self, dados):
+        return {"escolhas": {}}
+
+    def ajuda_ia(self, dados):
+        return {}
+
+    def memoria_resultado(self, memoria_id, deu_certo):
+        return None
 
 
 class NavegadorFalso:
@@ -260,17 +272,21 @@ def test_senha_lembrada_fica_criptografada(ap):
     assert ap.config.revelar("lixo") == ""
 
 
-def test_carregar_aplica_escolhas_locais_e_esconde_sem_estoque(ap):
+def test_carregar_aplica_escolhas_do_usuario_e_esconde_sem_estoque(ap):
     api = ap.api.Api()
-    api.cfg.update({"escolhas_locais": {"1": {"olx": False}}, "precos": {"1": 99.0}})
+    api.cfg.update({"escolhas_locais": {"1": {"olx": True}}, "precos": {"1": 99.0}})
 
     class Erp:
         base_url = "http://erp"
         def produtos(self):
             return [{"id": 1, "nome": "Tem", "estoque_atual": 2, "post_facebook": 1, "post_olx": 1, "faturavel": 1,
                      "categoria_nome": "B"},
+                    {"id": 4, "nome": "Sem escolha", "estoque_atual": 1, "post_facebook": 0, "post_olx": 1, "faturavel": 1,
+                     "categoria_nome": "B"},
                     {"id": 2, "nome": "Acabou", "estoque_atual": 0, "post_facebook": 1, "post_olx": 1, "faturavel": 1},
                     {"id": 3, "nome": "Não faturável", "estoque_atual": 5, "post_facebook": 1, "post_olx": 0, "faturavel": 0}]
+        def escolhas(self):
+            return {"1": {"olx": False}}
         def ativos_por_produto(self):
             return {"1": ["facebook"]}
         def para_remover(self):
@@ -278,10 +294,42 @@ def test_carregar_aplica_escolhas_locais_e_esconde_sem_estoque(ap):
 
     api.erp = Erp()
     r = api.carregar()
-    assert [p["id"] for p in r["produtos"]] == [1]
-    p = r["produtos"][0]
+    assert [p["id"] for p in r["produtos"]] == [1, 4]
+    p, sem = r["produtos"]
+    # escolha do usuário vale; sem escolha, o padrão do cadastro; as escolhas_locais antigas (até a 1.3.1) saem
     assert p["facebook"] is True and p["olx"] is False and p["preco_anuncio"] == 99.0
+    assert sem["facebook"] is False and sem["olx"] is True and "post_olx" not in sem
+    assert "escolhas_locais" not in api.cfg and "escolhas_locais" not in ap.config.carregar()
     assert r["categorias"] == ["B"] and r["no_ar"] == {"1": ["facebook"]} and r["para_remover"] == 1
+
+
+def test_marcar_todos_vai_numa_chamada_e_config_aguenta_threads(ap):
+    api = ap.api.Api()
+    chamadas = []
+
+    class Erp:
+        def salvar_escolhas(self, itens):
+            chamadas.append(itens)
+    api.erp = Erp()
+    r = api.escolher_varios([{"produto_id": i, "plataforma": "facebook", "ligado": True} for i in range(16)]
+                            + [{"produto_id": 99, "plataforma": "mercadolivre", "ligado": True}])
+    assert r == {"ok": True, "quantidade": 16} and len(chamadas) == 1 and len(chamadas[0]) == 16
+    assert api.escolher(5, "olx", False) == {"ok": True, "quantidade": 1}
+    assert chamadas[-1] == [{"produto_id": 5, "plataforma": "olx", "ligado": False}]
+
+    # várias threads gravando a config ao mesmo tempo (o pywebview chama a API assim): nenhuma pode falhar
+    erros = []
+    def gravar(n):
+        try:
+            for _ in range(20):
+                ap.config.salvar({**api.cfg, "n": n})
+        except Exception as e:
+            erros.append(e)
+    threads = [threading.Thread(target=gravar, args=(n,)) for n in range(6)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert erros == []
+    assert ap.config.carregar()["n"] in range(6)
 
 
 def test_tela_chama_so_metodos_que_existem(ap):

@@ -92,9 +92,14 @@ class ErpCliente:
     def marcar_removido(self, anuncio_id, observacao=None):
         return self._pedir("PUT", f"/api/anuncios/{anuncio_id}/removido", json={"observacao": observacao})
 
-    def salvar_escolha(self, produto_id, plataforma, valor: bool):
-        campo = {"facebook": "post_facebook", "olx": "post_olx"}[plataforma]
-        return self._pedir("PUT", f"/api/produtos/{produto_id}", json={campo: bool(valor)})
+    def escolhas(self):
+        """{produto_id: {"facebook": bool, "olx": bool}}: o que ESTE usuário escolheu postar nas contas dele."""
+        return self.get("/api/anuncios/escolhas")
+
+    def salvar_escolhas(self, itens):
+        """itens: [{"produto_id": 1, "plataforma": "olx", "ligado": True}] — numa chamada só. Vale só para o
+        usuário logado; não mexe no cadastro do produto nem na fila dos outros."""
+        return self._pedir("PUT", "/api/anuncios/escolhas", json={"itens": itens})
 
     def escolher_campos(self, dados: dict) -> dict:
         """Campos de seleção do site (com as opções) -> {"escolhas": {id_do_campo: opção}}, pela IA do ERP."""

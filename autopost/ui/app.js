@@ -213,11 +213,7 @@ async function alternarSite(produtoId, plataforma, valor) {
     p[plataforma] = valor;
     desenharProdutos();
     try {
-        const r = await chamar('escolher', produtoId, plataforma, valor);
-        if (r.no_erp === false && !estado.avisouLocal) {
-            estado.avisouLocal = true;
-            aviso('Seu usuário não pode editar produtos no ERP: a escolha fica salva só neste computador.', 'aviso');
-        }
+        await chamar('escolher', produtoId, plataforma, valor);
     } catch (e) {
         p[plataforma] = anterior;
         desenharProdutos();
@@ -234,14 +230,16 @@ async function emMassa(plataforma, valor) {
     if (mudar.length > 5 && !confirm(`Mudar ${mudar.length} escolha(s) nos ${lista.length} produto(s) da lista?`)) return;
     mudar.forEach(([p, pl]) => { p[pl] = valor; });
     desenharProdutos();
-    let falhas = 0;
-    for (let i = 0; i < mudar.length; i += 6) {
-        const lote = mudar.slice(i, i + 6);
-        const r = await Promise.all(lote.map(([p, pl]) => chamar('escolher', p.id, pl, valor).catch(() => null)));
-        r.forEach((x, j) => { if (!x) { falhas++; lote[j][0][lote[j][1]] = !valor; } });
+    // uma chamada só: ou o ERP grava todas, ou nenhuma (antes eram várias ao mesmo tempo e algumas "falhavam" aqui
+    // mesmo gravadas no ERP; a tela desfazia essas e a fila ficava menor do que o marcado)
+    try {
+        await chamar('escolher_varios', mudar.map(([p, pl]) => ({ produto_id: p.id, plataforma: pl, ligado: valor })));
+        aviso(`${mudar.length} alterado(s).`);
+    } catch (e) {
+        mudar.forEach(([p, pl]) => { p[pl] = !valor; });
+        aviso(`Nada foi alterado: ${e.message}`, 'erro');
     }
     desenharProdutos();
-    aviso(falhas ? `${mudar.length - falhas} alterado(s), ${falhas} com erro.` : `${mudar.length} alterado(s).`, falhas ? 'aviso' : '');
 }
 
 async function carregarDados(silencioso = false) {
@@ -479,7 +477,6 @@ async function carregarAnuncios() {
             const vendido = a.status === 'ativo' && (a.estoque_atual <= 0 || !a.produto_ativo);
             const meta = [
                 `${NOMES[a.plataforma] || a.plataforma} · publicado em ${data(a.data_publicacao)}`,
-                a.usuario_nome ? `por ${esc(a.usuario_nome)}` : '',
                 vendido ? `<span class="vendido">${a.produto_ativo ? 'estoque zerado' : 'produto inativo'}</span>` : `estoque: ${a.estoque_atual ?? '?'}`,
                 a.status === 'removido' ? `removido em ${data(a.data_remocao)}${a.observacao ? ` (${esc(a.observacao)})` : ''}` : '',
             ].filter(Boolean).join(' · ');

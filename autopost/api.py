@@ -14,7 +14,7 @@ from erp import ErpCliente, ErroErp
 from navegador import chrome_instalado
 from tarefas import Executor
 
-VERSAO = "1.3.1"
+VERSAO = "1.3.2"
 
 CAMPOS_PRODUTO = ("id", "codigo", "nome", "descricao", "preco_venda", "estoque_atual", "categoria_id",
                   "categoria_nome", "caminho_imagem", "post_facebook", "post_olx", "faturavel", "comissao")
@@ -95,11 +95,15 @@ class Api:
     def carregar(self):
         produtos = [{c: p.get(c) for c in CAMPOS_PRODUTO} for p in self.erp.produtos()
                     if (p.get("estoque_atual") or 0) > 0 and p.get("faturavel", True)]
-        locais = self.cfg.get("escolhas_locais", {})
+        # o que postar é de cada usuário (no ERP); sem escolha dele, vale o padrão do cadastro do produto
+        escolhas = self.erp.escolhas()
+        if self.cfg.pop("escolhas_locais", None) is not None:
+            self._salvar_cfg()   # até a 1.3.1 ficavam neste PC quando o usuário não podia editar produto
         for p in produtos:
-            local = locais.get(str(p["id"]), {})
-            p["facebook"] = local.get("facebook", bool(p.pop("post_facebook")))
-            p["olx"] = local.get("olx", bool(p.pop("post_olx")))
+            minha = escolhas.get(str(p["id"]), {})
+            padrao_fb, padrao_olx = p.pop("post_facebook"), p.pop("post_olx")
+            p["facebook"] = bool(minha.get("facebook", padrao_fb))
+            p["olx"] = bool(minha.get("olx", padrao_olx))
             p["preco_anuncio"] = self.cfg.get("precos", {}).get(str(p["id"]))
         categorias = sorted({p["categoria_nome"] for p in produtos if p.get("categoria_nome")})
         return {"produtos": produtos, "categorias": categorias,
@@ -109,22 +113,18 @@ class Api:
 
     @_seguro
     def escolher(self, produto_id, plataforma, valor):
-        """Liga/desliga a plataforma para o produto e grava no ERP (post_facebook / post_olx)."""
-        chave = str(produto_id)
-        try:
-            self.erp.salvar_escolha(produto_id, plataforma, valor)
-            locais = self.cfg.get("escolhas_locais", {})
-            if chave in locais:
-                locais[chave].pop(plataforma, None)
-                if not locais[chave]:
-                    locais.pop(chave)
-                self._salvar_cfg()
-            return {"ok": True, "no_erp": True}
-        except ErroErp as e:
-            # sem permissão de editar produto no ERP: a escolha vale só neste PC
-            self.cfg.setdefault("escolhas_locais", {}).setdefault(chave, {})[plataforma] = bool(valor)
-            self._salvar_cfg()
-            return {"ok": True, "no_erp": False, "aviso": str(e)}
+        """Liga/desliga a plataforma para o produto, só para o usuário logado (escolhas dele no ERP)."""
+        return self.escolher_varios([{"produto_id": produto_id, "plataforma": plataforma, "ligado": valor}])
+
+    @_seguro
+    def escolher_varios(self, itens):
+        """Várias escolhas numa chamada só ("marcar todos"): ou grava todas, ou nenhuma."""
+        itens = [{"produto_id": int(i["produto_id"]), "plataforma": i["plataforma"], "ligado": bool(i["ligado"])}
+                 for i in itens or [] if i.get("plataforma") in ("facebook", "olx")]
+        if not itens:
+            return {"erro": "Nada para mudar."}
+        self.erp.salvar_escolhas(itens)
+        return {"ok": True, "quantidade": len(itens)}
 
     @_seguro
     def definir_preco(self, produto_id, preco):

@@ -10,6 +10,7 @@ import ctypes
 import ctypes.wintypes
 import json
 import os
+import threading
 from pathlib import Path
 
 PASTA = Path(os.getenv("APPDATA") or Path.home()) / "ERP AutoPost"
@@ -33,7 +34,6 @@ PADRAO = {
         "categorias": {},      # nome da categoria no ERP -> categoria do Facebook
     },
     "precos": {},              # produto_id -> preço personalizado para os anúncios
-    "escolhas_locais": {},     # produto_id -> {"facebook": bool, "olx": bool} quando o ERP não deixou salvar
 }
 
 
@@ -54,11 +54,19 @@ def carregar() -> dict:
         return copy.deepcopy(PADRAO)
 
 
+_TRAVA = threading.Lock()
+
+
 def salvar(cfg: dict):
-    PASTA.mkdir(parents=True, exist_ok=True)
-    temporario = ARQUIVO.with_suffix(".tmp")
-    temporario.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporario.replace(ARQUIVO)
+    # A tela chama a API em várias threads ao mesmo tempo (o pywebview abre uma por chamada). Sem a trava, duas
+    # gravações disputavam o mesmo config.tmp e uma falhava com "WinError 32" (AutoPost 1.3.1: no "marcar todos"
+    # a tela desfazia as marcações que "falharam" e a fila saía menor do que o marcado).
+    with _TRAVA:
+        PASTA.mkdir(parents=True, exist_ok=True)
+        texto = json.dumps(cfg, ensure_ascii=False, indent=2)
+        temporario = ARQUIVO.with_suffix(".tmp")
+        temporario.write_text(texto, encoding="utf-8")
+        temporario.replace(ARQUIVO)
 
 
 # ---------- DPAPI (CryptProtectData / CryptUnprotectData) ----------

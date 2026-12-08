@@ -883,6 +883,20 @@ tables = {
             FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE CASCADE
         )
     """,
+    "autopost_escolhas": """
+        CREATE TABLE IF NOT EXISTS autopost_escolhas (
+            -- o que cada usuário quer postar pelo AutoPost nas contas DELE (aba Produtos do app): marcar no AutoPost
+            -- de um não muda a fila dos outros. Sem linha, vale o post_facebook / post_olx do cadastro do produto.
+            usuario_id INT NOT NULL,
+            produto_id INT NOT NULL,
+            plataforma VARCHAR(20) NOT NULL,
+            ligado BOOLEAN NOT NULL,
+            data_atualizacao TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (usuario_id, produto_id, plataforma),
+            FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE,
+            FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE CASCADE
+        )
+    """,
     "autopost_diagnosticos": """
         CREATE TABLE IF NOT EXISTS autopost_diagnosticos (
             -- travamentos do ERP AutoPost (mais de 5 repetições do mesmo passo ou falha num anúncio):

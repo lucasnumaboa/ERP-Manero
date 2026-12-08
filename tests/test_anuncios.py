@@ -39,6 +39,62 @@ def test_para_remover_traz_so_produto_sem_estoque_ou_desativado(cliente_api, ven
     assert ids == {vendido["id"], desativado["id"]}
 
 
+def test_cada_usuario_ve_e_mexe_so_nos_anuncios_dele(cliente_api, admin, vendedor, novo_produto):
+    """O Vitor (vendedor) não vê nem tira do ar o que o Administrador postou nas contas do Administrador."""
+    vendeu = novo_produto(estoque=1, nome="Vendido Admin TesteAP")
+    sql("DELETE FROM anuncios")
+    do_admin = cliente_api.post("/api/anuncios/", json={"produto_id": vendeu["id"], "plataforma": "olx",
+                                                         "titulo": "Vendido Admin TesteAP"}, headers=admin["headers"]).json()
+    do_vendedor = cliente_api.post("/api/anuncios/", json={"produto_id": vendeu["id"], "plataforma": "facebook",
+                                                            "titulo": "Vendido Admin TesteAP"}, headers=vendedor["headers"]).json()
+    sql("UPDATE produtos SET estoque_atual = 0 WHERE id = %s", (vendeu["id"],))
+
+    for quem, meu in ((vendedor, do_vendedor), (admin, do_admin)):
+        h = quem["headers"]
+        assert [a["id"] for a in cliente_api.get("/api/anuncios/", headers=h).json()] == [meu["id"]]
+        assert [a["id"] for a in cliente_api.get("/api/anuncios/?status=ativo", headers=h).json()] == [meu["id"]]
+        assert [a["id"] for a in cliente_api.get("/api/anuncios/para-remover", headers=h).json()] == [meu["id"]]
+        assert cliente_api.get("/api/anuncios/ativos-por-produto", headers=h).json() == {str(vendeu["id"]): [meu["plataforma"]]}
+
+    r = cliente_api.put(f"/api/anuncios/{do_admin['id']}/removido", json={}, headers=vendedor["headers"])
+    assert r.status_code == 403
+    assert sql("SELECT status FROM anuncios WHERE id = %s", (do_admin["id"],))[0]["status"] == "ativo"
+    assert cliente_api.put(f"/api/anuncios/{do_vendedor['id']}/removido", json={}, headers=vendedor["headers"]).status_code == 200
+    assert cliente_api.get("/api/anuncios/?status=removido", headers=vendedor["headers"]).json()[0]["id"] == do_vendedor["id"]
+    assert cliente_api.get("/api/anuncios/?status=removido", headers=admin["headers"]).json() == []
+
+
+def test_escolhas_do_que_postar_sao_de_cada_usuario(cliente_api, admin, vendedor, novo_produto):
+    a, b = novo_produto(estoque=1, nome="Escolha A TesteAP"), novo_produto(estoque=1, nome="Escolha B TesteAP")
+    sql("UPDATE produtos SET post_facebook = 1, post_olx = 0 WHERE id IN (%s, %s)", (a["id"], b["id"]))
+    hv, ha = vendedor["headers"], admin["headers"]
+    sql("DELETE FROM autopost_escolhas")
+    assert cliente_api.get("/api/anuncios/escolhas", headers=hv).json() == {}
+
+    # o "marcar todos" vai numa chamada só
+    r = cliente_api.put("/api/anuncios/escolhas", json={"itens": [
+        {"produto_id": a["id"], "plataforma": "facebook", "ligado": False},
+        {"produto_id": a["id"], "plataforma": "olx", "ligado": True},
+        {"produto_id": b["id"], "plataforma": "olx", "ligado": True}]}, headers=hv)
+    assert r.status_code == 200 and r.json()["quantidade"] == 3
+    assert cliente_api.get("/api/anuncios/escolhas", headers=hv).json() == {
+        str(a["id"]): {"facebook": False, "olx": True}, str(b["id"]): {"olx": True}}
+    cliente_api.put("/api/anuncios/escolhas", json={"itens": [{"produto_id": b["id"], "plataforma": "olx", "ligado": False}]},
+                    headers=hv)
+    assert cliente_api.get("/api/anuncios/escolhas", headers=hv).json()[str(b["id"])] == {"olx": False}
+
+    # não mexe no cadastro do produto nem nas escolhas do admin
+    assert sql("SELECT post_facebook, post_olx FROM produtos WHERE id = %s", (a["id"],))[0] == {"post_facebook": 1, "post_olx": 0}
+    assert cliente_api.get("/api/anuncios/escolhas", headers=ha).json() == {}
+
+    assert cliente_api.put("/api/anuncios/escolhas", json={"itens": [{"produto_id": a["id"], "plataforma": "ml", "ligado": True}]},
+                           headers=hv).status_code == 400
+    assert cliente_api.put("/api/anuncios/escolhas", json={"itens": [{"produto_id": 999999999, "plataforma": "olx", "ligado": True}]},
+                           headers=hv).status_code == 404
+    assert cliente_api.put("/api/anuncios/escolhas", json={"itens": []}, headers=hv).status_code == 422
+    assert cliente_api.get("/api/anuncios/escolhas").status_code == 401
+
+
 def test_validacoes(cliente_api, vendedor):
     h = vendedor["headers"]
     assert cliente_api.post("/api/anuncios/", json={"produto_id": 1, "plataforma": "mercadolivre", "titulo": "x"},
