@@ -451,3 +451,20 @@ def test_facebook_aceita_postar_e_reconhece_publicado(ap):
     assert fb("https://www.facebook.com/marketplace/create/item", tela).ja_publicado(titulo) is False
     assert fb(vendendo, tela).ja_publicado("") is False
 
+    # depois do clique o botão some (stale): o rótulo tem que ter sido lido antes
+    class Botao:
+        clicado = False
+        @property
+        def text(self):
+            if self.clicado:
+                raise RuntimeError("stale element reference: stale element not found in the current frame")
+            return "Postar"
+        def click(self):
+            self.clicado = True
+    linhas = []
+    plataforma = facebook.Facebook(Nav(vendendo, tela), log=lambda *a, **k: linhas.append(a[0] if a else ""))
+    plataforma.log = lambda texto, *a, **k: linhas.append(texto)
+    botao = Botao()
+    plataforma._clicar_final(botao)
+    assert botao.clicado and linhas[-1] == "Postar clicado."
+

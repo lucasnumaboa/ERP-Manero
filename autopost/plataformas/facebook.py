@@ -187,10 +187,20 @@ class Facebook(Plataforma):
                 self.log("O anúncio já aparece em Seus classificados: publicado.")
                 return None
             raise SkipItemException("botão Publicar/Postar não apareceu")
-        self._clicar(publicar)
-        self.log(f"{publicar.text or 'Publicar'} clicado.")
+        self._clicar_final(publicar)
         self.esperar(6)
         return None   # o Marketplace não devolve o link na hora; o anúncio é achado pelo título
+
+    def _clicar_final(self, botao):
+        # O rótulo é lido ANTES do clique: depois dele o Facebook troca o botão por um "Postar" girando e o elemento
+        # antigo some; ler botao.text dava "stale element reference" e o anúncio, já saindo, ficava "Não publicado"
+        # (AutoPost 1.3.3, travamento #16).
+        try:
+            rotulo = (botao.text or "").strip() or "Publicar"
+        except Exception:
+            rotulo = "Publicar"
+        self._clicar(botao)
+        self.log(f"{rotulo} clicado.")
 
     def ja_publicado(self, titulo: str) -> bool:
         """Depois de postar, o Facebook abre "Seus classificados" (/marketplace/you/selling) com o anúncio no topo.
