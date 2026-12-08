@@ -19,6 +19,9 @@ URL_VENDENDO = "https://www.facebook.com/marketplace/you/selling"
 URL_BUSCA = "https://www.facebook.com/marketplace/{local}/search/?query={termo}"
 MAX_ACHADOS = 400       # anúncios lidos por pesquisa (o Facebook vai carregando ao rolar)
 INPUT_FOTOS = 'input[accept="image/*,image/heif,image/heic"]'
+# Botão da última tela. Em 12/2026 o Facebook trocou "Publicar" por "Postar" (tela de prévia/audiência): o robô não
+# achava o botão, a IA clicava em Postar, o anúncio saía, e mesmo assim ficava "Não publicado" e fora do ERP.
+XPATH_PUBLICAR = '//span[text()="Publicar" or text()="Postar"]'
 
 
 class Facebook(Plataforma):
@@ -177,13 +180,28 @@ class Facebook(Plataforma):
             self.log(f"Grupos marcados: {marcados}")
         self.esperar(1.5)
 
-        publicar = self._achar_com_ajuda(By.XPATH, '//span[text()="Publicar"]', 20, "botão Publicar (última tela)")
+        publicar = self._achar_com_ajuda(By.XPATH, XPATH_PUBLICAR, 20, "botão Publicar/Postar (última tela)")
         if not publicar:
-            raise SkipItemException("botão Publicar não apareceu")
+            # a ajuda da IA pode já ter clicado no botão: aí o Facebook leva para "Seus classificados"
+            if self.ja_publicado(item.get("titulo", "")):
+                self.log("O anúncio já aparece em Seus classificados: publicado.")
+                return None
+            raise SkipItemException("botão Publicar/Postar não apareceu")
         self._clicar(publicar)
-        self.log("Publicar clicado.")
+        self.log(f"{publicar.text or 'Publicar'} clicado.")
         self.esperar(6)
         return None   # o Marketplace não devolve o link na hora; o anúncio é achado pelo título
+
+    def ja_publicado(self, titulo: str) -> bool:
+        """Depois de postar, o Facebook abre "Seus classificados" (/marketplace/you/selling) com o anúncio no topo.
+        Estar nessa página com o título dele na tela é sinal de que a publicação saiu."""
+        try:
+            url = self.scraper.driver.current_url or ""
+        except Exception:
+            return False
+        if "/marketplace/you/selling" not in url or not titulo.strip():
+            return False
+        return normalizar(titulo) in normalizar(self.navegador.texto_da_pagina())
 
     # ---------- excluir ----------
     def excluir(self, titulo: str) -> bool:

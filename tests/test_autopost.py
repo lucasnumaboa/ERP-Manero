@@ -418,3 +418,36 @@ def test_le_os_sites_e_exclui_por_aqui(ap):
     assert [r for r in registro if r[1] == "excluir"] == [("olx", "excluir", "placa rx 580"), ("olx", "excluir", "Monitor antigo")]
     assert erp.removidos == [(31, "excluído pelo AutoPost")]   # o registrado no ERP sai de lá também
     assert ex.listas["olx"]["itens"] == []
+
+
+# ---------- Facebook: última tela ----------
+def test_facebook_aceita_postar_e_reconhece_publicado(ap):
+    """12/2026: o botão final virou "Postar"; quando a IA já clicou, a tela "Seus classificados" conta como publicado."""
+    import importlib
+    sys.path.insert(0, str(AUTOPOST))
+    guardados = {m: sys.modules.pop(m) for m in ("config", "navegador", "plataformas", "plataformas.base") if m in sys.modules}
+    try:
+        facebook = importlib.import_module("plataformas.facebook")
+    finally:
+        sys.path.remove(str(AUTOPOST))
+        for m in ("config", "navegador", "plataformas", "plataformas.base", "plataformas.facebook"):
+            sys.modules.pop(m, None)
+        sys.modules.update(guardados)
+    assert "Postar" in facebook.XPATH_PUBLICAR and "Publicar" in facebook.XPATH_PUBLICAR
+
+    class Nav:
+        def __init__(self, url, texto):
+            self.driver = SimpleNamespace(current_url=url)
+            self.texto = texto
+        def texto_da_pagina(self):
+            return self.texto
+    titulo = "PC i5-4570 + 8gb DDR3 + 500gb HD + fonte 500w"
+    tela = "\n".join(["Seus classificados", "Esse classificado está sendo analisado.",
+                      "PC  i5-4570 + 8GB DDR3 + 500gb HD + fonte 500w", "R$800"])
+    vendendo = "https://www.facebook.com/marketplace/you/selling"
+    fb = lambda url, texto: facebook.Facebook(Nav(url, texto), log=lambda *a, **k: None)
+    assert fb(vendendo, tela).ja_publicado(titulo) is True
+    assert fb(vendendo, tela).ja_publicado("Placa de vídeo GTX 960") is False
+    assert fb("https://www.facebook.com/marketplace/create/item", tela).ja_publicado(titulo) is False
+    assert fb(vendendo, tela).ja_publicado("") is False
+
